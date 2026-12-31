@@ -112,8 +112,8 @@ def test_name_needs_certainty():
     assert decide([("A", .95), ("B", .9)]) == ""
 
 def test_likely_name_waits_for_confirmation():
-    votes = [("", 0), ("Lucia", .84), ("unknown", .6)]
-    assert decide(votes) == "" and likely(votes) == "Lucia"
+    votes = [("", 0), ("Anna", .84), ("unknown", .6)]
+    assert decide(votes) == "" and likely(votes) == "Anna"
     assert likely([("A", .84), ("B", .85)]) == "" and likely([("unknown", .7), ("A", .79)]) == ""
 
 def test_identify_asks_only_about_the_waver():
@@ -138,7 +138,7 @@ def test_identify_asks_only_about_the_waver():
 
 def test_facing_the_camera():
     for clear in (True, False):
-        assert facing([("Antonio", .97)], clear) and facing([("", 0), ("Lucia", .84)], clear)
+        assert facing([("Bruno", .97)], clear) and facing([("", 0), ("Anna", .84)], clear)
         assert not facing([("unknown", .12), ("", 0), ("unknown", .05)], clear) and not facing([], clear)
     assert facing([("unknown", .6)], True) and not facing([("unknown", .6)], False)
 

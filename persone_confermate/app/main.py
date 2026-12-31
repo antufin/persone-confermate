@@ -12,6 +12,7 @@ from aiohttp import web
 
 from detector import Detector
 from logic import Room, Taught, explain_by_object, patch
+from names import RoomNames, pose_boxes, remember
 from waves import PoseModel, status_trace, watch
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
@@ -32,6 +33,11 @@ class App:
         self.view = {"ok": False, "errore": "avvio in corso"}
         self.mqtt = None
         self.waves = {c: {"ok": False} for c in opt.get("wave_cameras", [])}
+        # In questa stanza i nomi seguono il conteggio; nelle altre le persone viste per i saluti.
+        self.people = RoomNames(self.room)
+        self.names = {c: self.people if c == opt["camera"] else RoomNames(Room()) for c in self.waves}
+        self.faces = {c: {"viva": (lambda c=c: self.waves[c]["ok"] and (c != opt["camera"] or self.view["ok"]))}
+                      for c in self.waves}
         self.base = f"persone_confermate/{opt['camera']}"
 
     # --- quello che gli e' stato insegnato -------------------------------
@@ -95,7 +101,7 @@ class App:
         for p in people:
             name = explain_by_object(p, gray, self.taught)
             (known.append({"nome": name, "box": p.box}) if name else real.append(p))
-        self.room.update([p.box for p in real], now)
+        self.people.update([p.box for p in real], now)
         self.frame, self.gray = jpg, gray
         self.view = {"ok": True, "totale": self.room.count, "visibili": len(self.room.visible),
                      "ricordate": len(self.room.remembered),
@@ -173,6 +179,30 @@ class App:
                 "device": {"identifiers": [f"persone_confermate_saluti_{w}"],
                            "name": f"Saluti {w.replace('_', ' ')}"}}), retain=True)
 
+        for w in self.names:
+            c.publish(f"homeassistant/sensor/persone_confermate_nomi_{w}/config", json.dumps({
+                "name": "Chi c'è", "unique_id": f"persone_confermate_nomi_{w}",
+                "default_entity_id": f"sensor.persone_riconosciute_{w}", "icon": "mdi:account-question",
+                "state_topic": f"persone_confermate/nomi/{w}", "value_template": "{{ value_json.testo }}",
+                "json_attributes_topic": f"persone_confermate/nomi/{w}", "expire_after": 60,
+                "device": {"identifiers": [f"persone_confermate_saluti_{w}"],
+                           "name": f"Saluti {w.replace('_', ' ')}"}}), retain=True)
+
+    def poses(self, cam):
+        """Fuori dalla stanza contata si seguono le persone trovate per i saluti."""
+        if cam == self.opt["camera"]:
+            return None
+        return lambda poses, w, h, now: self.names[cam].update(pose_boxes(poses, w, h), now)
+
+    def named(self, cam, name):
+        for c, n in self.names.items():
+            if c != cam:
+                n.forget(name)  # non puo' essere in due stanze
+
+    def who(self, cam, data):
+        if self.mqtt:
+            self.mqtt.publish(f"persone_confermate/nomi/{cam}", json.dumps(data))
+
     def waved(self, cam, name, maybe, people):
         print("Saluto visto:", cam)
         if self.mqtt:
@@ -216,7 +246,9 @@ class App:
             return web.json_response({c: list(t) for c, t in status_trace.items()})
 
         async def state(_):
-            return web.json_response({**self.view, "saluti": self.waves, "letto": self.room.bed, "uscita": self.room.exit, "oggetti": [
+            return web.json_response({**self.view, "saluti": self.waves,
+                                      "nomi": {c: {k: v for k, v in f.items() if k != "viva"} for c, f in self.faces.items()},
+                                      "letto": self.room.bed, "uscita": self.room.exit, "oggetti": [
                 {"nome": t.name, "box": t.box, "aspetti": len(t.refs),
                  "visto": self.gray is not None and t.unchanged(self.gray)} for t in self.taught]})
 
@@ -262,7 +294,8 @@ async def main():
     url = opt["frigate_url"].rstrip("/")
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
         await asyncio.gather(app.loop(det), *(
-            watch(s, url, c, pose, app.waved, st) for c, st in app.waves.items()))
+            watch(s, url, c, pose, app.waved, st, app.poses(c)) for c, st in app.waves.items()), *(
+            remember(s, url, c, pose, app.names[c], app.faces[c], app.named, app.who) for c in app.names))
 
 
 if __name__ == "__main__":

@@ -257,6 +257,16 @@ def facing(votes, clear):
     return any(s >= (FACE_SEEN if clear else FACE_LIKELY) for _, s in votes)
 
 
+async def ask_face(session, url, img, box):
+    """Chiede a Frigate di chi e' il viso nel riquadro. Nome vuoto se non trova un viso."""
+    face = cv2.imencode(".jpg", img[box[1]:box[3], box[0]:box[2]], [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
+    form = aiohttp.FormData()
+    form.add_field("file", face.tobytes(), filename="volto.jpg", content_type="image/jpeg")
+    async with session.post(f"{url}/api/faces/recognize", data=form) as r:
+        d = await r.json()
+    return d.get("face_name") or "", float(d.get("score") or 0)
+
+
 async def identify(session, url, cam, model, waver, height):
     """Chiede a Frigate di chi e' il viso di chi ha appena salutato. waver: punti in un'immagine alta height."""
     start, votes = time.monotonic(), []
@@ -275,12 +285,7 @@ async def identify(session, url, cam, model, waver, height):
         box = head_box(k, w, h) if dist < reach else None
         if box:
             pos = (k[5, :2] + k[6, :2]) / 2 / h
-            face = cv2.imencode(".jpg", img[box[1]:box[3], box[0]:box[2]], [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
-            form = aiohttp.FormData()
-            form.add_field("file", face.tobytes(), filename="volto.jpg", content_type="image/jpeg")
-            async with session.post(f"{url}/api/faces/recognize", data=form) as r:
-                d = await r.json()
-            votes.append((d.get("face_name") or "", float(d.get("score") or 0)))  # "" se non trova un viso
+            votes.append(await ask_face(session, url, img, box))
         await asyncio.sleep(0.1)
     return decide(votes), votes
 
@@ -288,7 +293,7 @@ async def identify(session, url, cam, model, waver, height):
 status_trace = {}  # telecamera -> ultimi movimenti delle braccia
 
 
-async def watch(session, url, cam, model, on_wave, status):
+async def watch(session, url, cam, model, on_wave, status, on_poses=None):
     """Guarda piano quando non c'e' nessuno, 5 volte al secondo quando c'e' qualcuno."""
     logic, loose, someone = WaveLogic(), WaveLogic(loose=True), -1e9
     trace = status_trace.setdefault(cam, deque(maxlen=TRACE))
@@ -309,6 +314,8 @@ async def watch(session, url, cam, model, on_wave, status):
                               [[[round(float(x)), round(float(y)), round(float(c) * 100)]
                                 for x, y, c in k[5:11]] for k in poses]])
             logic.best = logic.missed = None
+            if on_poses:
+                on_poses(poses, img.shape[1], img.shape[0], start)
             clear = logic.update(poses, start)
             waved = loose.update(poses, start) or clear
             if logic.best:
