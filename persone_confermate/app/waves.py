@@ -1,5 +1,6 @@
 """Riconosce chi saluta con la mano: avambraccio alzato che oscilla."""
 import asyncio
+import threading
 import time
 from collections import deque
 
@@ -171,6 +172,7 @@ class PoseModel:
         if device == "CPU":
             conf["INFERENCE_NUM_THREADS"] = 2
         self.net = core.compile_model(model, device, conf)
+        self.lock = threading.Lock()  # una telecamera alla volta
 
     def __call__(self, bgr):
         h, w = bgr.shape[:2]
@@ -179,7 +181,8 @@ class PoseModel:
         pad = np.full((640, 640, 3), 114, np.uint8)
         pad[:nh, :nw] = cv2.resize(bgr, (nw, nh))
         x = pad[..., ::-1].astype(np.float32).transpose(2, 0, 1)[None] / 255
-        o = self.net(x)[0][0].T
+        with self.lock:
+            o = self.net(x)[0][0].T.copy()
         o = o[o[:, 4] > 0.5]
         if not len(o):
             return []
