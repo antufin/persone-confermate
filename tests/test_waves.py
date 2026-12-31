@@ -68,3 +68,9 @@ def test_low_wave_is_explained_but_not_accepted():
         assert not w.update([pose(45*np.sin(6*i/5), -20)], i/5)
         seen.append(w.missed)
     assert any(seen)
+
+def test_wave_with_hand_at_shoulder_height():
+    # gomito 50 px sotto la spalla: con -50 la mano e' alla sua altezza
+    for s in range(8):
+        for hz in (.8, 1.2, 1.8):
+            assert seated(3, .9, s, (0, -48), lambda t: (28*np.sin(2*np.pi*hz*t), 0), sec=4) == 1, (s, hz)

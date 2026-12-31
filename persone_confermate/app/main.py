@@ -12,7 +12,7 @@ from aiohttp import web
 
 from detector import Detector
 from logic import Room, Taught, explain_by_object, patch
-from waves import PoseModel, watch
+from waves import PoseModel, status_trace, watch
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 MODEL = os.environ.get("MODEL", "/model/model.onnx")
@@ -201,6 +201,9 @@ class App:
                 raise web.HTTPNotFound()
             return web.Response(body=self.frame, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
+        async def moves(_):
+            return web.json_response({c: list(t) for c, t in status_trace.items()})
+
         async def state(_):
             return web.json_response({**self.view, "saluti": self.waves, "letto": self.room.bed, "uscita": self.room.exit, "oggetti": [
                 {"nome": t.name, "box": t.box, "aspetti": len(t.refs),
@@ -222,6 +225,7 @@ class App:
 
         app = web.Application(middlewares=[only_ingress])
         app.add_routes([web.get("/", index), web.get("/immagine", image), web.get("/stato", state),
+                        web.get("/movimenti", moves),
                         web.post("/insegna", teach), web.post("/aspetto/{i}", refresh),
                         web.delete("/oggetto/{i}", delete)])
         return app

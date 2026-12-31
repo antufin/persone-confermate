@@ -9,13 +9,17 @@ import numpy as np
 # punti COCO: spalla, gomito, polso
 ARMS = {"sinistro": (5, 7, 9), "destro": (6, 8, 10)}
 WINDOW = 3.0       # secondi osservati
-SWING = 0.4        # ampiezza minima, in lunghezze di braccio
+SWING = 0.28       # ampiezza minima, in lunghezze di braccio
 REVERSALS = 3      # cambi di direzione: destra-sinistra-destra-sinistra
 MIN_SAMPLES = 8
 CONFIDENCE = 0.65  # sotto, il punto e' tirato a indovinare
 MIN_SIZE = 22      # pixel: piu' piccolo, il tremolio sembra un gesto
 STEADY = 0.4       # quanto puo' muoversi il gomito rispetto alla mano
 SIDEWAYS = 1.5     # il gesto e' piu' largo che alto
+SWING_PX = 36      # e in pixel: il tremolio dei punti non dipende dalla distanza
+HAND_LOW = 0.3     # quanto la mano puo' scendere sotto la spalla in un fotogramma
+HAND_MEDIAN = 0.07 # e quanto in media durante il gesto
+TRACE = 1500       # fotogrammi con persone tenuti in memoria (circa 5 minuti)
 COOLDOWN = 20.0
 
 
@@ -70,24 +74,27 @@ class WaveLogic:
                 self.explain(p.raw[arm], k, s, e, w, size, now)
                 if size < MIN_SIZE or k[[s, e, w], 2].min() < CONFIDENCE:
                     continue
-                # mano almeno all'altezza della spalla e sopra il gomito
-                up = k[w, 1] < k[e, 1] - 0.4 * size and k[w, 1] < k[s, 1]
+                # mano piu' o meno all'altezza della spalla e sopra il gomito
+                up = k[w, 1] < k[e, 1] - 0.4 * size and k[w, 1] < k[s, 1] + HAND_LOW * size
                 self.raised |= bool(up)
-                hist.append((now, bool(up), k[w, 0], k[e, 0], k[w, 1], size))
+                hist.append((now, bool(up), k[w, 0], k[e, 0], k[w, 1], size, (k[s, 1] - k[w, 1]) / size))
                 rows = np.array([r[2:] for r in hist if r[1]])
                 if not up or len(rows) < MIN_SAMPLES or len(rows) < 0.8 * len(hist):
                     continue
                 # una sola misura per tutta la finestra: se cambiasse a ogni
                 # fotogramma sembrerebbe muoversi anche chi e' fermo
-                hand, elbow, height = rows[:, :3].T / np.median(rows[:, 3])
+                scale = np.median(rows[:, 3])
+                hand, elbow, height = rows[:, :3].T / scale
+                swing = max(SWING, SWING_PX / scale)
                 # Il gesto deve vedersi sia rispetto al gomito sia da solo:
                 # se trema solo il gomito, o si sposta tutto il corpo, non e' un saluto.
-                n = min(reversals(hand - elbow, SWING), reversals(hand, SWING))
+                n = min(reversals(hand - elbow, swing), reversals(hand, swing))
                 m = {"cambi": n, "ampiezza": round(float(np.ptp(hand)), 2),
                      "gomito": round(float(elbow.std()), 2), "altezza": round(float(np.ptp(height)), 2)}
                 if n and (not self.best or n >= self.best["cambi"]):
                     self.best = m
-                if n >= REVERSALS and elbow.std() < STEADY * np.ptp(hand) \
+                if n >= REVERSALS and np.median(rows[:, 4]) > -HAND_MEDIAN \
+                        and elbow.std() < STEADY * np.ptp(hand) \
                         and np.ptp(hand) > SIDEWAYS * np.ptp(height):
                     self.best = m
                     waved = True
@@ -143,9 +150,13 @@ class PoseModel:
         return list(k)
 
 
+status_trace = {}  # telecamera -> ultimi movimenti delle braccia
+
+
 async def watch(session, url, cam, model, on_wave, status):
     """Guarda piano quando non c'e' nessuno, 5 volte al secondo quando c'e' qualcuno."""
     logic, someone = WaveLogic(), -1e9
+    trace = status_trace.setdefault(cam, deque(maxlen=TRACE))
     while True:
         start = time.monotonic()
         try:
@@ -158,6 +169,10 @@ async def watch(session, url, cam, model, on_wave, status):
             poses = await asyncio.to_thread(model, img)
             if poses:
                 someone = start
+                # solo coordinate di spalle, gomiti e polsi, mai immagini
+                trace.append([time.strftime("%H:%M:%S"), round(start % 1000, 2),
+                              [[[round(float(x)), round(float(y)), round(float(c) * 100)]
+                                for x, y, c in k[5:11]] for k in poses]])
             logic.best = logic.missed = None
             waved = logic.update(poses, start)
             if logic.best:
