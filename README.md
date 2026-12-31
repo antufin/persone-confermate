@@ -5,6 +5,7 @@ App per Home Assistant che ricontrolla i fotogrammi di una telecamera Frigate e 
 - Riconosce persone e oggetti con D-FINE L (Objects365, licenza Apache-2.0).
 - Impara gli oggetti fissi, come una stufa, senza creare zone cieche.
 - Unisce i riquadri doppi e ricorda chi è a letto ma non si vede.
+- Crea un evento quando qualcuno esce dalla porta indicata come uscita.
 - Riconosce chi saluta con la mano (YOLOv8s-pose, licenza AGPL-3.0) e crea un evento per ogni telecamera scelta, con il nome di chi ha salutato se Frigate ne riconosce il volto.
 - Crea via MQTT un sensore con il numero di persone e uno di presenza.
 

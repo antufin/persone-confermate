@@ -28,6 +28,7 @@ class App:
         self.taught = []
         self.load()
         self.frame = self.gray = None
+        self.left = 0  # uscite gia' annunciate
         self.view = {"ok": False, "errore": "avvio in corso"}
         self.mqtt = None
         self.waves = {c: {"ok": False} for c in opt.get("wave_cameras", [])}
@@ -159,6 +160,11 @@ class App:
             **common, "name": "Presenza", "unique_id": f"persone_confermate_{cam}_presenza",
             "value_template": "{{ 'ON' if value_json.totale > 0 else 'OFF' }}",
             "device_class": "occupancy"}), retain=True)
+        c.publish(f"homeassistant/event/persone_confermate_{cam}_uscita/config", json.dumps({
+            "name": "Uscita", "unique_id": f"persone_confermate_{cam}_uscita",
+            "default_entity_id": f"event.uscita_{cam}", "icon": "mdi:exit-run",
+            "availability_topic": f"{self.base}/stato", "device": dev,
+            "state_topic": f"{self.base}/uscite", "event_types": ["uscita"]}), retain=True)
         for w in self.waves:
             c.publish(f"homeassistant/event/persone_confermate_saluto_{w}/config", json.dumps({
                 "name": "Saluto", "unique_id": f"persone_confermate_saluto_{w}",
@@ -177,6 +183,10 @@ class App:
         if not self.mqtt:
             return
         v = self.view
+        if self.room.left > self.left:
+            self.left = self.room.left
+            print("Uscita dalla porta")
+            self.mqtt.publish(f"{self.base}/uscite", json.dumps({"event_type": "uscita", "restano": self.room.count}))
         if v["ok"]:
             data = {k: v[k] for k in ("totale", "visibili", "ricordate")}
             data["oggetti_riconosciuti"] = sorted({o["nome"] for o in v["scambiati"]})

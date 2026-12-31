@@ -102,17 +102,20 @@ class Track:
     confirmed: bool = False
     hidden_since: float | None = None
     alone_since: float | None = None
+    step: tuple = (0.0, 0.0)  # ultimo spostamento del centro
 
 
 class Room:
     CONFIRM_HITS = 3      # fotogrammi per credere a una persona nuova
     LOST_AFTER = 4.0      # secondi senza vederla prima di decidere dov'e' finita
     HOLD_OFF_BED = 20.0   # sparita ma non a letto ne' alla porta
+    WALKING = 0.06        # spostamento tra due fotogrammi di chi cammina
     HOLD_MAX = 10 * 3600  # limite per chi resta nascosto accanto a un altro
 
     def __init__(self, bed=None, exit_zone=None, hold_alone=600.0):
         self.bed, self.exit, self.hold_alone = bed, exit_zone, hold_alone
         self.tracks, self._next = [], 1
+        self.left = 0  # quante persone sono uscite dalla porta
 
     def _on_bed(self, box):
         return self.bed is not None and covered(box, self.bed) > 0.4
@@ -122,6 +125,16 @@ class Room:
         if self.exit is None or self._on_bed(box):
             return False
         return covered(box, self.exit) > 0.3 or covered(self.exit, box) > 0.4
+
+    def _went_out(self, t):
+        """Sparita sulla porta, oppure un passo prima mentre ci andava incontro."""
+        if self._at_exit(t.box):
+            return True
+        dx, dy = t.step
+        if np.hypot(dx, dy) < self.WALKING or self._on_bed(t.box):
+            return False
+        x1, y1, x2, y2 = t.box
+        return any(self._at_exit((x1 + dx * k, y1 + dy * k, x2 + dx * k, y2 + dy * k)) for k in (0.5, 1.0, 1.5))
 
     def update(self, boxes, now):
         pairs = []
@@ -137,7 +150,9 @@ class Room:
             if tid in used_t or i in used_b:
                 continue
             used_t.add(tid), used_b.add(i)
+            old = t.box
             t.box, t.seen, t.hits = boxes[i], now, t.hits + 1
+            t.step = tuple((t.box[a] + t.box[a + 2] - old[a] - old[a + 2]) / 2 for a in (0, 1))
             t.hidden_since = t.alone_since = None
             t.confirmed |= t.hits >= self.CONFIRM_HITS
         for i, b in enumerate(boxes):
@@ -156,7 +171,8 @@ class Room:
             return t.hits > 0
         if gone < self.LOST_AFTER:
             return True
-        if self._at_exit(t.box):
+        if t.hidden_since is None and self._went_out(t):
+            self.left += 1
             return False
         t.hidden_since = t.hidden_since or t.seen
         if not self._on_bed(t.box):
