@@ -4,7 +4,7 @@ import aiohttp, cv2, numpy as np
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from logic import Room
-from names import RoomNames, pose_boxes, recognise
+from names import RoomNames, pose_boxes, recognise, upright_face
 
 BED, DOOR = (.36, .26, .82, .88), (.0, .7, .1, 1)
 A, B = (.2, .2, .3, .6), (.6, .2, .7, .6)
@@ -90,3 +90,15 @@ def test_recognise_asks_only_for_visible_faces():
             got = [await recognise(s, u, "c", lambda _: P, n, {}) for _ in range(3)]
         assert got == [[], ["Bruno"], []] and len(asked) == 2 and n.summary()["testo"] == "Bruno, 1 senza nome"
     asyncio.run(go())
+def test_face_is_turned_upright():
+    """Occhi rossi sopra, bocca verde sotto, comunque sia girata la testa."""
+    for deg in (0, 60, 90, 180, -90, -135):
+        a = np.radians(deg); R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]); c = np.array([500, 400])
+        p = lambda x, y: c + R @ (x, y)
+        k = np.zeros((17, 3)); k[:, 2] = .9
+        k[:7, :2] = [p(0, 5), p(15, -10), p(-15, -10), p(30, -5), p(-30, -5), p(60, 80), p(-60, 80)]
+        img = np.zeros((800, 1000, 3), np.uint8)
+        for q, col in ((p(15, -10), (0, 0, 255)), (p(-15, -10), (0, 0, 255)), (p(0, 30), (0, 255, 0))):
+            cv2.circle(img, tuple(int(round(v)) for v in q), 5, col, -1)
+        f = upright_face(img, k); red = np.argwhere(f[..., 2] > 200); green = np.argwhere(f[..., 1] > 200)
+        assert np.ptp(red[:, 1]) > 30 and np.ptp(red[:, 0]) < 15 and green[:, 0].mean() > red[:, 0].mean() + 30, deg

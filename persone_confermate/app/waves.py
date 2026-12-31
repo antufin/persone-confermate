@@ -257,11 +257,11 @@ def facing(votes, clear):
     return any(s >= (FACE_SEEN if clear else FACE_LIKELY) for _, s in votes)
 
 
-async def ask_face(session, url, img, box):
-    """Chiede a Frigate di chi e' il viso nel riquadro. Nome vuoto se non trova un viso."""
-    face = cv2.imencode(".jpg", img[box[1]:box[3], box[0]:box[2]], [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
+async def ask_face(session, url, face):
+    """Chiede a Frigate di chi e' il viso nel ritaglio. Nome vuoto se non trova un viso."""
+    jpg = cv2.imencode(".jpg", face, [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
     form = aiohttp.FormData()
-    form.add_field("file", face.tobytes(), filename="volto.jpg", content_type="image/jpeg")
+    form.add_field("file", jpg.tobytes(), filename="volto.jpg", content_type="image/jpeg")
     async with session.post(f"{url}/api/faces/recognize", data=form) as r:
         d = await r.json()
     return d.get("face_name") or "", float(d.get("score") or 0)
@@ -285,7 +285,7 @@ async def identify(session, url, cam, model, waver, height):
         box = head_box(k, w, h) if dist < reach else None
         if box:
             pos = (k[5, :2] + k[6, :2]) / 2 / h
-            votes.append(await ask_face(session, url, img, box))
+            votes.append(await ask_face(session, url, img[box[1]:box[3], box[0]:box[2]]))
         await asyncio.sleep(0.1)
     return decide(votes), votes
 

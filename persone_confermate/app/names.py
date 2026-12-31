@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from logic import Room, covered, iou
-from waves import FACE_LIKELY, ask_face, head_box
+from waves import FACE_LIKELY, ask_face
 
 VOTES = 2          # riconoscimenti concordi per dare un nome
 VOTE_LIFE = 60.0   # secondi di validita' di un riconoscimento
@@ -169,6 +169,18 @@ def pose_boxes(poses, width, height):
     return out
 
 
+def upright_face(img, k):
+    """Ritaglio della testa con gli occhi in orizzontale: chi e' sdraiato ha il viso di traverso."""
+    face = k[:5][k[:5, 2] > 0.5][:, :2]
+    center = face.mean(0)
+    size = np.linalg.norm(face[:, None] - face[None], axis=2).max()
+    half = int(max(0.6 * np.linalg.norm(k[5, :2] - k[6, :2]), 1.6 * size, 30))
+    dx, dy = k[1, :2] - k[2, :2]  # dall'occhio destro al sinistro: a testa dritta punta a destra
+    turn = cv2.getRotationMatrix2D((float(center[0]), float(center[1])), float(np.degrees(np.arctan2(dy, dx))), 1)
+    turn[:, 2] += half - center
+    return cv2.warpAffine(img, turn, (2 * half, 2 * half), flags=cv2.INTER_CUBIC)
+
+
 async def recognise(session, url, cam, model, names, status):
     """Una ricerca di visi per le persone senza nome o da ricontrollare. Ritorna i nomi appena assegnati."""
     async with session.get(f"{url}/api/{cam}/latest.jpg", params={"h": "1080", "quality": "95"}) as r:
@@ -183,10 +195,10 @@ async def recognise(session, url, cam, model, names, status):
     for k in await asyncio.to_thread(model, img):
         if k[:3, 2].min() < EYES or min(k[5, 2], k[6, 2]) < 0.4:
             continue
-        i, box = names.at((k[0, 0] / w, k[0, 1] / h)), head_box(k, w, h)
-        if i is None or box is None or not names.due(i, now):
+        i = names.at((k[0, 0] / w, k[0, 1] / h))
+        if i is None or not names.due(i, now):
             continue
-        name, score = await ask_face(session, url, img, box)
+        name, score = await ask_face(session, url, upright_face(img, k))
         status["prove"] = ([{"ora": time.strftime("%H:%M:%S"), "persona": i, "nome": name,
                              "punteggio": round(score, 2)}] + status.get("prove", []))[:30]
         if got := names.sight(i, name, score, now):
