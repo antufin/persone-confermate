@@ -41,7 +41,8 @@ TRACE = 1500       # fotogrammi con persone tenuti in memoria (circa 5 minuti)
 COOLDOWN = 20.0
 FACE_SURE = 0.9    # sopra, basta un'immagine per dire chi e'
 FACE_LIKELY = 0.8  # sopra, servono due immagini d'accordo
-FACE_TIME = 1.5    # secondi al massimo, poi si saluta senza nome
+FACE_SEEN = 0.5   # sotto, chi muove la mano non guarda la telecamera: non e' un saluto
+FACE_TIME = 1.5    # secondi al massimo per cercare il viso
 
 
 def fast_wave(rows, shake_min=FAST_SHAKE, noise_min=FAST_NOISE, flips_min=FAST_FLIPS):
@@ -242,6 +243,11 @@ def decide(votes):
     return likely(votes) if good and (max(good) >= FACE_SURE or len(good) >= 2) else ""
 
 
+def facing(votes):
+    """Chi gesticola a tavola muove la mano come chi saluta, ma non guarda la telecamera."""
+    return any(s >= FACE_SEEN for _, s in votes)
+
+
 async def identify(session, url, cam, model, waver, height):
     """Chiede a Frigate di chi e' il viso di chi ha appena salutato. waver: punti in un'immagine alta height."""
     start, votes = time.monotonic(), []
@@ -303,19 +309,23 @@ async def watch(session, url, cam, model, on_wave, status):
                 status["movimenti"] = ([{"ora": time.strftime("%H:%M:%S"), **logic.missed}]
                                        + status.get("movimenti", []))[:40]
             if waved:
-                status["ultimo_saluto"] = time.strftime("%H:%M:%S")
-                name = maybe = ""
+                hour, name, maybe, greets = time.strftime("%H:%M:%S"), "", "", False
                 try:
                     name, votes = await asyncio.wait_for(
                         identify(session, url, cam, model, logic.waver, img.shape[0]), FACE_TIME + 1)
-                    maybe = likely(votes)
-                    status["volti"] = ([{"ora": status["ultimo_saluto"], "nome": name,
+                    maybe, greets = likely(votes), facing(votes)
+                    status["volti"] = ([{"ora": hour, "nome": name, "saluto": greets,
                                          "secondi": round(time.monotonic() - start, 1),
                                          "tentativi": votes}] + status.get("volti", []))[:20]
                 except Exception as err:
-                    status["volti"] = ([{"ora": status["ultimo_saluto"], "errore": repr(err)}]
+                    status["volti"] = ([{"ora": hour, "errore": repr(err)}]
                                        + status.get("volti", []))[:20]
-                on_wave(cam, name, maybe, len(poses))
+                if greets:
+                    status["ultimo_saluto"] = hour
+                    on_wave(cam, name, maybe, len(poses))
+                else:
+                    logic.last = -1e9  # se poi guarda la telecamera vale subito
+                    print("Gesto scartato, nessun viso verso la telecamera:", cam)
             status.update(ok=True, persone=len(poses), braccio_alzato=logic.raised,
                           ms=round((time.monotonic() - start) * 1000))
             period = 0.2 if start - someone < 10 else 1.0

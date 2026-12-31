@@ -6,7 +6,7 @@ App per Home Assistant che ricontrolla i fotogrammi di una telecamera Frigate e 
 - Impara gli oggetti fissi, come una stufa, senza creare zone cieche.
 - Unisce i riquadri doppi e ricorda chi è a letto ma non si vede.
 - Crea un evento quando qualcuno esce dalla porta indicata come uscita.
-- Riconosce chi saluta con la mano (YOLOv8s-pose, licenza AGPL-3.0) e crea un evento per ogni telecamera scelta, con il nome di chi ha salutato se Frigate ne riconosce il volto.
+- Riconosce chi saluta con la mano (YOLOv8s-pose, licenza AGPL-3.0) e crea un evento per ogni telecamera scelta, con il nome di chi ha salutato se Frigate ne riconosce il volto. Se il viso non è rivolto alla telecamera il gesto viene ignorato. Serve il riconoscimento volti di Frigate.
 - Crea via MQTT un sensore con il numero di persone e uno di presenza.
 
 Richiede Frigate, un broker MQTT e un processore amd64. Dopo l'installazione apri la pagina dell'app e segna letto, porta e oggetti.

@@ -4,7 +4,7 @@ import aiohttp, cv2
 import numpy as np
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from waves import WaveLogic, decide, identify, likely
+from waves import WaveLogic, decide, facing, identify, likely, watch
 
 def pose(wx, wy, x=500):
     k = np.zeros((17, 3)); k[:, 2] = .9
@@ -135,3 +135,32 @@ def test_identify_asks_only_about_the_waver():
             r = await identify(s, str(srv.make_url("")).rstrip("/"), "c", lambda _: [person(500), person(1400)], k, 720)
         assert r[0] == "A" and len(got) == 1 and got[0] > 190, (r, got)
     asyncio.run(go())
+
+def test_facing_the_camera():
+    assert facing([("Antonio", .97)]) and facing([("", 0), ("Lucia", .84)])
+    assert not facing([("unknown", .12), ("", 0), ("unknown", .05)]) and not facing([])
+
+def greetings(score, status=200):
+    """Una persona saluta per 7 secondi davanti a un finto Frigate."""
+    async def go():
+        t0, seen, st = asyncio.get_running_loop().time(), [], {}
+        frame = cv2.imencode(".jpg", np.zeros((720, 1280, 3), np.uint8))[1].tobytes()
+        def model(_):
+            import time
+            k = pose(30*np.sin(2*np.pi*1.2*time.monotonic()), -70); k[:5, :2] = (500, 250); k[1, 0] = 520
+            return [k]
+        async def latest(_): return web.Response(body=frame)
+        async def recognise(_): return web.json_response({"face_name": "A" if score > .8 else "unknown", "score": score}, status=status)
+        app = web.Application(); app.add_routes([web.get("/api/c/latest.jpg", latest), web.post("/api/faces/recognize", recognise)])
+        async with TestServer(app) as srv, aiohttp.ClientSession() as s:
+            try:
+                await asyncio.wait_for(watch(s, str(srv.make_url("")).rstrip("/"), "c", model, lambda *a: seen.append(a), st), 7)
+            except asyncio.TimeoutError:
+                pass
+        return seen, st
+    return asyncio.run(go())
+def test_greets_only_who_looks_at_the_camera():
+    seen, st = greetings(.95)
+    assert len(seen) == 1 and seen[0][1] == "A" and "ultimo_saluto" in st
+    seen, st = greetings(.12)
+    assert not seen and "ultimo_saluto" not in st and st["volti"][0]["saluto"] is False
