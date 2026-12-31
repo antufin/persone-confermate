@@ -1,5 +1,5 @@
 name: Persone confermate
-version: "0.1.1"
+version: "0.2.0"
 slug: persone_confermate
 description: Conta le persone in una stanza ricontrollando i fotogrammi di Frigate
 arch: [amd64]
@@ -19,6 +19,7 @@ options:
   interval: 1.5
   threshold: 0.6
   hold_alone_minutes: 10
+  wave_cameras: [cucina]
 schema:
   frigate_url: url
   camera: str
@@ -26,3 +27,4 @@ schema:
   interval: float(0.5,30)
   threshold: float(0.4,0.95)
   hold_alone_minutes: int(1,120)
+  wave_cameras: [str]

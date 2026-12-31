@@ -12,9 +12,11 @@ from aiohttp import web
 
 from detector import Detector
 from logic import Room, Taught, explain_by_object, patch
+from waves import PoseModel, watch
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 MODEL = os.environ.get("MODEL", "/model/model.onnx")
+POSE = os.environ.get("POSE", "/model/pose.onnx")
 INGRESS = "172.30.32.2"
 MAX_REFS = 8
 
@@ -28,6 +30,7 @@ class App:
         self.frame = self.gray = None
         self.view = {"ok": False, "errore": "avvio in corso"}
         self.mqtt = None
+        self.waves = {c: {"ok": False} for c in opt.get("wave_cameras", [])}
         self.base = f"persone_confermate/{opt['camera']}"
 
     # --- quello che gli e' stato insegnato -------------------------------
@@ -60,6 +63,8 @@ class App:
             name = name.strip()[:40]
             if not name:
                 raise ValueError("manca il nome")
+            if name.lower() in ("letto", "porta", "uscita"):
+                raise ValueError("per il letto e la porta scegli il tipo giusto nel menu")
             if self.gray is None:
                 raise ValueError("nessuna immagine")
             ref = patch(self.gray, box)
@@ -154,6 +159,18 @@ class App:
             **common, "name": "Presenza", "unique_id": f"persone_confermate_{cam}_presenza",
             "value_template": "{{ 'ON' if value_json.totale > 0 else 'OFF' }}",
             "device_class": "occupancy"}), retain=True)
+        for w in self.waves:
+            c.publish(f"homeassistant/event/persone_confermate_saluto_{w}/config", json.dumps({
+                "name": "Saluto", "unique_id": f"persone_confermate_saluto_{w}",
+                "default_entity_id": f"event.saluto_{w}", "icon": "mdi:hand-wave",
+                "state_topic": f"persone_confermate/saluti/{w}", "event_types": ["saluto"],
+                "device": {"identifiers": [f"persone_confermate_saluti_{w}"],
+                           "name": f"Saluti {w.replace('_', ' ')}"}}), retain=True)
+
+    def waved(self, cam):
+        print("Saluto visto:", cam)
+        if self.mqtt:
+            self.mqtt.publish(f"persone_confermate/saluti/{cam}", json.dumps({"event_type": "saluto"}))
 
     def publish(self):
         if not self.mqtt:
@@ -185,7 +202,7 @@ class App:
             return web.Response(body=self.frame, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
         async def state(_):
-            return web.json_response({**self.view, "letto": self.room.bed, "uscita": self.room.exit, "oggetti": [
+            return web.json_response({**self.view, "saluti": self.waves, "letto": self.room.bed, "uscita": self.room.exit, "oggetti": [
                 {"nome": t.name, "box": t.box, "aspetti": len(t.refs),
                  "visto": self.gray is not None and t.unchanged(self.gray)} for t in self.taught]})
 
@@ -223,7 +240,14 @@ async def main():
                 app.connect((await r.json())["data"])
     det = await asyncio.to_thread(Detector, MODEL, opt["device"])
     print("Modello pronto su", det.device)
-    await app.loop(det)
+    if not app.waves:
+        return await app.loop(det)
+    pose = await asyncio.to_thread(PoseModel, POSE, det.device)
+    print("Saluti attivi su", ", ".join(app.waves))
+    url = opt["frigate_url"].rstrip("/")
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as s:
+        await asyncio.gather(app.loop(det), *(
+            watch(s, url, c, pose, app.waved, st) for c, st in app.waves.items()))
 
 
 if __name__ == "__main__":

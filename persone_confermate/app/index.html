@@ -10,7 +10,7 @@ li{margin:8px 0}#m{min-height:1.4em}
 <p id="n" role="status">Avvio…</p><div id="v"><img id="i" alt="Telecamera"><canvas id="c"></canvas></div>
 <p>Verde: persona. Viola: ricordata, ma non visibile ora. Arancione: oggetto insegnato. Grigio: altri oggetti.</p>
 <h2>Insegna</h2><p>Trascina un riquadro sull'immagine, scegli cos'è e salva.</p>
-<div class="r"><select id="t" aria-label="Tipo"><option value="oggetto">Oggetto</option><option value="letto">Letto</option><option value="uscita">Porta (uscita)</option></select>
+<div class="r"><select id="t" aria-label="Tipo"><option value="">Scegli cos'è…</option><option value="oggetto">Oggetto</option><option value="letto">Letto</option><option value="uscita">Porta (uscita)</option></select>
 <input id="o" placeholder="Nome, es. stufa" aria-label="Nome"><button id="s">Salva</button></div><p id="m" role="status"></p>
 <div id="p"></div><h2>Oggetti insegnati</h2>
 <p>Insegnali quando davanti non c'è nessuno. Premi "Aggiungi aspetto" quando cambia la luce, per esempio di notte.</p><ul id="l"></ul>
@@ -31,6 +31,6 @@ async function tick(){try{st=await(await fetch('stato')).json();$('n').textConte
 if(!a)$('i').src='immagine?'+Date.now();lists();draw()}catch(e){$('n').textContent='Connessione persa'}}
 const pt=e=>{const r=c.getBoundingClientRect(),f=v=>Math.min(1,Math.max(0,v));return[f((e.clientX-r.left)/r.width),f((e.clientY-r.top)/r.height)]};
 c.onpointerdown=e=>{a=pt(e);c.setPointerCapture(e.pointerId)};c.onpointermove=e=>{if(!a)return;const b=pt(e);sel=[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];draw()};c.onpointerup=c.onpointercancel=()=>a=null;
-$('s').onclick=()=>{if(!sel){$('m').textContent='Prima trascina un riquadro.';return}post('insegna',{tipo:$('t').value,nome:$('o').value,box:sel});sel=null};
+$('s').onclick=()=>{if(!sel||!$('t').value){$('m').textContent=sel?'Scegli cos\'è dal menu.':'Prima trascina un riquadro.';return}post('insegna',{tipo:$('t').value,nome:$('o').value,box:sel});sel=null};
 $('i').onload=draw;tick();setInterval(tick,2000);
 </script></html>
