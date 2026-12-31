@@ -74,3 +74,16 @@ def test_wave_with_hand_at_shoulder_height():
     for s in range(8):
         for hz in (.8, 1.2, 1.8):
             assert seated(3, .9, s, (0, -48), lambda t: (28*np.sin(2*np.pi*hz*t), 0), sec=4) == 1, (s, hz)
+
+def test_fast_small_wave():
+    # polso che salta da un lato all'altro: ampiezza piccola, circa 2,3 volte al secondo
+    for s in range(10):
+        big = lambda k: np.concatenate([k[:, :2] * 1.5, k[:, 2:]], 1)
+        g, w, n = np.random.default_rng(s), WaveLogic(), 0
+        for i in range(25):
+            t = i/5; k = big(pose(5 + 11*np.sin(2*np.pi*2.3*t + s), -68))
+            k[:, :2] += g.normal(0, 1.5, (17, 2)); n += w.update([k], t)
+        assert n == 1, s
+def test_raised_still_hand_is_not_a_fast_wave():
+    for s in range(10):
+        assert seated(3, .95, s, (10, -70)) == 0

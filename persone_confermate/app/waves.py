@@ -19,8 +19,35 @@ SIDEWAYS = 1.5     # il gesto e' piu' largo che alto
 SWING_PX = 36      # e in pixel: il tremolio dei punti non dipende dalla distanza
 HAND_LOW = 0.3     # quanto la mano puo' scendere sotto la spalla in un fotogramma
 HAND_MEDIAN = 0.07 # e quanto in media durante il gesto
+# Saluto veloce: a 5 immagini al secondo il polso non disegna un arco, salta
+# da un lato all'altro tra un'immagine e la successiva. Misure in avambracci.
+FAST_FRAMES = 12   # circa 2,4 secondi
+FAST_SHAKE = 0.16  # spostamento medio del polso tra due immagini
+FAST_SHAKE_PX = 11 # lo stesso in pixel, per non contare il tremolio dei punti
+FAST_NOISE = 3.7   # quante volte il polso deve agitarsi piu' delle spalle
+FAST_FLIPS = 5     # cambi di lato nella finestra
+FAST_CONFIDENCE = 0.8
+FAST_FOREARM = 50  # pixel: piu' lontano il tremolio e' grande quanto il gesto
+FAST_HOLD = 5      # immagini di fila in cui deve risultare vero
 TRACE = 1500       # fotogrammi con persone tenuti in memoria (circa 5 minuti)
 COOLDOWN = 20.0
+
+
+def fast_wave(rows):
+    """rows: x polso-gomito, avambraccio, alzato, fiducia, x e y delle due spalle. Ritorna (e' un saluto, misure)."""
+    dx, forearm, up, conf, *shoulders = np.array(rows, float).T
+    f = np.median(forearm)
+    step = np.diff(dx)
+    big = step[np.abs(step) > 0.06 * f]
+    flips = int((big[1:] * big[:-1] < 0).sum())
+    shake = float(np.abs(step).mean() / max(f, 1))
+    # Differenza seconda: camminare e' un moto regolare e non conta, il tremolio si'.
+    # Se i punti tremano trema anche la spalla; in un saluto si agita solo la mano.
+    noise = float(np.abs(np.diff(shoulders, 2)).mean())
+    ratio = float(np.abs(np.diff(dx, 2)).mean()) / max(noise, 1)
+    ok = (ratio >= FAST_NOISE and f >= FAST_FOREARM and np.median(conf) >= FAST_CONFIDENCE and up.mean() >= 0.8
+          and shake >= max(FAST_SHAKE, FAST_SHAKE_PX / f) and flips >= FAST_FLIPS)
+    return ok, {"scosse": flips, "agitazione": round(shake, 2), "su_spalla": round(ratio, 1), "avambraccio_px": round(float(f))}
 
 
 def reversals(values, swing):
@@ -42,6 +69,8 @@ class Person:
         self.pos, self.seen = pos, 0.0
         self.arms = {a: deque() for a in ARMS}
         self.raw = {a: deque() for a in ARMS}
+        self.fast = {a: deque(maxlen=FAST_FRAMES) for a in ARMS}
+        self.held = dict.fromkeys(ARMS, 0)
 
 
 class WaveLogic:
@@ -71,6 +100,16 @@ class WaveLogic:
                 hist = p.arms[arm]
                 while hist and now - hist[0][0] > WINDOW:
                     hist.popleft()
+                forearm = np.linalg.norm(k[w, :2] - k[e, :2])
+                lifted = k[e, 1] - k[w, 1] > 0.4 * forearm and k[w, 1] < k[s, 1] + HAND_LOW * size
+                p.fast[arm].append((k[w, 0] - k[e, 0], forearm, lifted, k[[s, e, w], 2].min(), *k[5:7, :2].flat))
+                if len(p.fast[arm]) == FAST_FRAMES:
+                    ok, m = fast_wave(p.fast[arm])
+                    p.held[arm] = p.held[arm] + 1 if ok else 0
+                    if ok:
+                        self.best = m
+                    if p.held[arm] >= FAST_HOLD:
+                        waved = True
                 self.explain(p.raw[arm], k, s, e, w, size, now)
                 if size < MIN_SIZE or k[[s, e, w], 2].min() < CONFIDENCE:
                     continue
@@ -91,7 +130,7 @@ class WaveLogic:
                 n = min(reversals(hand - elbow, swing), reversals(hand, swing))
                 m = {"cambi": n, "ampiezza": round(float(np.ptp(hand)), 2),
                      "gomito": round(float(elbow.std()), 2), "altezza": round(float(np.ptp(height)), 2)}
-                if n and (not self.best or n >= self.best["cambi"]):
+                if n and n >= (self.best or {}).get("cambi", 0) and "scosse" not in (self.best or {}):
                     self.best = m
                 if n >= REVERSALS and np.median(rows[:, 4]) > -HAND_MEDIAN \
                         and elbow.std() < STEADY * np.ptp(hand) \
@@ -101,8 +140,9 @@ class WaveLogic:
         if waved and now - self.last >= COOLDOWN:
             self.last = now
             for p in self.people:
-                for h in p.arms.values():
+                for h in (*p.arms.values(), *p.fast.values()):
                     h.clear()
+                p.held = dict.fromkeys(ARMS, 0)
             return True
         return False
 
