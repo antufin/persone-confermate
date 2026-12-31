@@ -9,9 +9,12 @@ import numpy as np
 # punti COCO: spalla, gomito, polso
 ARMS = {"sinistro": (5, 7, 9), "destro": (6, 8, 10)}
 WINDOW = 3.0       # secondi osservati
-SWING = 0.18       # ampiezza minima, in lunghezze di braccio
-REVERSALS = 2      # cambi di direzione: destra-sinistra-destra
-MIN_SAMPLES = 5
+SWING = 0.4        # ampiezza minima, in lunghezze di braccio
+REVERSALS = 3      # cambi di direzione: destra-sinistra-destra-sinistra
+MIN_SAMPLES = 8
+CONFIDENCE = 0.65  # sotto, il punto e' tirato a indovinare
+MIN_SIZE = 22      # pixel: piu' piccolo, il tremolio sembra un gesto
+STEADY = 0.3       # il gomito deve restare quasi fermo
 COOLDOWN = 20.0
 
 
@@ -37,7 +40,7 @@ class Person:
 
 class WaveLogic:
     def __init__(self):
-        self.people, self.last, self.raised = [], -1e9, False
+        self.people, self.last, self.raised, self.best = [], -1e9, False, None
 
     def update(self, poses, now):
         """poses: array (17, 3) con x, y in pixel e fiducia. True se qualcuno saluta."""
@@ -61,14 +64,25 @@ class WaveLogic:
                 hist = p.arms[arm]
                 while hist and now - hist[0][0] > WINDOW:
                     hist.popleft()
-                if min(k[e, 2], k[w, 2]) < 0.4:
+                if size < MIN_SIZE or k[[s, e, w], 2].min() < CONFIDENCE:
                     continue
-                up = k[w, 1] < k[e, 1] - 0.35 * size and k[w, 1] < k[s, 1] + 0.35 * size
+                # mano almeno all'altezza della spalla e sopra il gomito
+                up = k[w, 1] < k[e, 1] - 0.4 * size and k[w, 1] < k[s, 1]
                 self.raised |= bool(up)
-                hist.append((now, bool(up), float((k[w, 0] - k[e, 0]) / size)))
-                x = [v for _, u, v in hist if u]
-                if up and len(x) >= MIN_SAMPLES and len(x) >= 0.7 * len(hist) \
-                        and reversals(x, SWING) >= REVERSALS:
+                hist.append((now, bool(up), k[w, 0] / size, k[e, 0] / size, k[w, 1] / size))
+                rows = np.array([r[2:] for r in hist if r[1]])
+                if not up or len(rows) < MIN_SAMPLES or len(rows) < 0.8 * len(hist):
+                    continue
+                hand, elbow, height = rows.T
+                # Il gesto deve vedersi sia rispetto al gomito sia da solo:
+                # se trema solo il gomito, o si sposta tutto il corpo, non e' un saluto.
+                n = min(reversals(hand - elbow, SWING), reversals(hand, SWING))
+                m = {"cambi": n, "ampiezza": round(float(np.ptp(hand)), 2),
+                     "gomito": round(float(elbow.std()), 2), "altezza": round(float(np.ptp(height)), 2)}
+                if n and (not self.best or n >= self.best["cambi"]):
+                    self.best = m
+                if n >= REVERSALS and m["gomito"] < STEADY and np.ptp(hand) > np.ptp(height):
+                    self.best = m
                     waved = True
         if waved and now - self.last >= COOLDOWN:
             self.last = now
@@ -122,7 +136,13 @@ async def watch(session, url, cam, model, on_wave, status):
             poses = await asyncio.to_thread(model, img)
             if poses:
                 someone = start
-            if logic.update(poses, start):
+            logic.best = None
+            waved = logic.update(poses, start)
+            if logic.best:
+                # Solo numeri, per tarare il gesto: nessuna immagine viene salvata.
+                status["misure"] = ([{"ora": time.strftime("%H:%M:%S"), "saluto": waved, **logic.best}]
+                                    + status.get("misure", []))[:40]
+            if waved:
                 status["ultimo_saluto"] = time.strftime("%H:%M:%S")
                 on_wave(cam)
             status.update(ok=True, persone=len(poses), braccio_alzato=logic.raised,

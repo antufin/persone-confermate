@@ -25,3 +25,20 @@ def test_not_waves():
 def test_cooldown():
     assert run(lambda t: pose(30*np.sin(7*t), -70), sec=15) == 1
     assert run(lambda t: pose(30*np.sin(7*t), -70), sec=27) == 2
+
+def seated(jitter, conf, seed, hand=(-10, -45), move=None, sec=60):
+    """Seduto con la mano vicino al viso: i punti stimati tremano."""
+    g, w, n = np.random.default_rng(seed), WaveLogic(), 0
+    for i in range(sec*5):
+        t = i/5; dx, dy = move(t) if move else (0, 0)
+        k = pose(hand[0]+dx, hand[1]+dy); k[:, :2] += g.normal(0, jitter, (17, 2)); k[:, 2] = conf
+        n += w.update([k], t)
+    return n
+def test_seated_jitter_is_not_a_wave():
+    for s in range(15):
+        assert seated(9, .55, s) == 0            # braccia mezze nascoste
+        assert seated(5, .9, s, (-10, -65)) == 0 # ben visibili, mano al viso
+def test_eating_and_talking():
+    for s in range(8):
+        assert seated(3, .9, s, (0, 0), lambda t: (12*np.sin(3*t), -35-35*np.sin(3*t))) == 0
+        assert seated(3, .9, s, (0, -40), lambda t: (18*np.sin(5*t), 8*np.sin(4*t))) == 0

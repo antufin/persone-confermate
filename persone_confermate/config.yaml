@@ -1,5 +1,5 @@
 name: Persone confermate
-version: "0.2.0"
+version: "0.2.1"
 slug: persone_confermate
 description: Conta le persone in una stanza ricontrollando i fotogrammi di Frigate
 arch: [amd64]

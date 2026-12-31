@@ -63,7 +63,9 @@ class Detector:
                     sure.append(Det("persona", best, d.box))
         people = [p for p in merge_people(sure)
                   if not any(o.label != "letto" and o.score > p.score and iou(o.box, p.box) > 0.7
-                             for o in things)]
+                             for o in things)
+                  # chi sta tutto dentro la TV o un quadro e' un'immagine
+                  and not any(o.label in ("TV", "quadro") and covered(p.box, o.box) > 0.9 for o in things)]
         return people, things
 
     def _rotated(self, rgb):
