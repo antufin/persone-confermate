@@ -24,6 +24,14 @@ def test_walk_out_gives_zero():
     r=room(); t=0
     for x in np.linspace(.5,.84,12): t=feed(r,[(x,.1,x+.15,.6)],t,1)
     t=feed(r,[],t,6); assert r.count==0
+def test_small_door_in_corner():
+    r=Room((.23,.05,.76,1.),(.02,.92,.08,1.)); t=0
+    for x in np.linspace(.15,.0,8): t=feed(r,[(x,.3,x+.18,1.)],t,1)
+    assert r.count==1
+    t=feed(r,[],t,5); assert r.count==0
+def test_small_door_does_not_empty_bed():
+    r=Room((.23,.05,.76,1.),(.02,.92,.08,1.)); t=feed(r,[(.3,.3,.7,.9)],0,5)
+    feed(r,[],t,60); assert r.count==1
 def test_hidden_alone_expires():
     r=room(hold_alone=600); t=feed(r,[A],0,5); t=feed(r,[],t,300); assert r.count==1
     t=feed(r,[],t,400); assert r.count==0

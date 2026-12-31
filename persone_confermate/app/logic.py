@@ -118,7 +118,10 @@ class Room:
         return self.bed is not None and covered(box, self.bed) > 0.4
 
     def _at_exit(self, box):
-        return self.exit is not None and covered(box, self.exit) > 0.3 and not self._on_bed(box)
+        """Vale anche se la porta e' un riquadro piccolo dentro quello della persona."""
+        if self.exit is None or self._on_bed(box):
+            return False
+        return covered(box, self.exit) > 0.3 or covered(self.exit, box) > 0.4
 
     def update(self, boxes, now):
         pairs = []
