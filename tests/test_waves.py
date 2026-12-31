@@ -11,8 +11,8 @@ def pose(wx, wy, x=500):
     k[5], k[7], k[9] = (x+40, 300, .9), (x+50, 370, .9), (x+50, 440, .9)
     k[6], k[8], k[10] = (x-40, 300, .9), (x-80, 350, .9), (x-80+wx, 350+wy, .9)
     return k
-def run(f, sec=4, fps=5, seed=0):
-    g, w = np.random.default_rng(seed), WaveLogic(); n = 0
+def run(f, sec=4, fps=5, seed=0, loose=False):
+    g, w = np.random.default_rng(seed), WaveLogic(loose); n = 0
     for i in range(int(sec*fps)):
         t = i/fps; k = f(t); k[:, :2] += g.normal(0, 1.5, (17, 2)); n += w.update([k], t)
     return n
@@ -137,8 +137,24 @@ def test_identify_asks_only_about_the_waver():
     asyncio.run(go())
 
 def test_facing_the_camera():
-    assert facing([("Antonio", .97)]) and facing([("", 0), ("Lucia", .84)])
-    assert not facing([("unknown", .12), ("", 0), ("unknown", .05)]) and not facing([])
+    for clear in (True, False):
+        assert facing([("Antonio", .97)], clear) and facing([("", 0), ("Lucia", .84)], clear)
+        assert not facing([("unknown", .12), ("", 0), ("unknown", .05)], clear) and not facing([], clear)
+    assert facing([("unknown", .6)], True) and not facing([("unknown", .6)], False)
+
+def slow_wave(w):
+    """Saluto ampio con tutto il braccio, una volta e mezza, poi la mano si ferma."""
+    n = 0
+    for i in range(20):
+        t = i/5; s = np.cos(2*np.pi*.75*min(t, 2.2)); k = pose(55*s, -80); k[8, 0] += 25*s; k[10, 0] += 25*s
+        n += w.update([k], t)
+    return n
+def test_slow_wave_needs_a_sure_face():
+    assert slow_wave(WaveLogic()) == 0 and slow_wave(WaveLogic(loose=True)) == 1
+def test_not_waves_even_when_loose():
+    for f in (lambda t: pose(0, -70), lambda t: pose(30*np.sin(6*t), 60), lambda t: pose(0, 70-140*min(t, 1)),
+              lambda t: pose(5*np.sin(9*t), -70), lambda t: pose(0, -70, 300+80*t)):
+        assert run(f, loose=True) == 0
 
 def greetings(score, status=200):
     """Una persona saluta per 7 secondi davanti a un finto Frigate."""
