@@ -1,1 +1,10 @@
-# persone-confermate
+# Persone confermate
+
+App per Home Assistant che ricontrolla i fotogrammi di una telecamera Frigate e conta le persone in una stanza. Le immagini restano sul server di casa.
+
+- Riconosce persone e oggetti con D-FINE L (Objects365, licenza Apache-2.0).
+- Impara gli oggetti fissi, come una stufa, senza creare zone cieche.
+- Unisce i riquadri doppi e ricorda chi è a letto ma non si vede.
+- Crea via MQTT un sensore con il numero di persone e uno di presenza.
+
+Richiede Frigate, un broker MQTT e un processore amd64. Dopo l'installazione apri la pagina dell'app e segna letto, porta e oggetti.

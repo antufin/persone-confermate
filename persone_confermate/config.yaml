@@ -1,0 +1,28 @@
+name: Persone confermate
+version: "0.1.0"
+slug: persone_confermate
+description: Conta le persone in una stanza ricontrollando i fotogrammi di Frigate
+arch: [amd64]
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:account-check
+panel_title: Persone confermate
+video: true
+services: ["mqtt:need"]
+options:
+  frigate_url: "http://ccab4aaf-frigate:5000"
+  camera: camera_da_letto
+  device: AUTO
+  interval: 1.5
+  threshold: 0.6
+  hold_alone_minutes: 10
+schema:
+  frigate_url: url
+  camera: str
+  device: list(AUTO|GPU|CPU)
+  interval: float(0.5,30)
+  threshold: float(0.4,0.95)
+  hold_alone_minutes: int(1,120)
