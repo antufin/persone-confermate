@@ -1,7 +1,10 @@
-import sys, pathlib
+import asyncio, sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "persone_confermate/app"))
+import aiohttp, cv2
 import numpy as np
-from waves import WaveLogic
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from waves import WaveLogic, decide, identify
 
 def pose(wx, wy, x=500):
     k = np.zeros((17, 3)); k[:, 2] = .9
@@ -87,3 +90,43 @@ def test_fast_small_wave():
 def test_raised_still_hand_is_not_a_fast_wave():
     for s in range(10):
         assert seated(3, .95, s, (10, -70)) == 0
+
+def test_clear_wave_is_seen_within_two_seconds():
+    for s in range(10):
+        g, w = np.random.default_rng(s), WaveLogic()
+        for i in range(25):
+            k = pose(28*(-1)**(i//2), -70); k[:, :2] += g.normal(0, 1.5, (17, 2))
+            if w.update([k], i/5):
+                break
+        assert i/5 <= 2, (s, i)
+def test_waver_is_the_person_who_waves():
+    w = WaveLogic()
+    for i in range(25):
+        if w.update([pose(0, -70, 300), pose(28*(-1)**(i//2), -70, 900)], i/5):
+            break
+    assert w.waver[5, 0] > 800
+
+def test_name_needs_certainty():
+    assert decide([]) == "" and decide([("A", .7)]) == "" and decide([("A", .85)]) == ""
+    assert decide([("A", .95)]) == "A" and decide([("A", .85), ("A", .82)]) == "A"
+    assert decide([("A", .95), ("B", .9)]) == ""
+
+def test_identify_asks_only_about_the_waver():
+    """Due persone: a Frigate arriva solo il viso di chi ha salutato."""
+    async def go():
+        frame = np.zeros((1080, 1920, 3), np.uint8); frame[:, :960] = 60; frame[:, 960:] = 200
+        def person(x):
+            k = pose(0, -70, x); k[:5, :2] = [(x, 220), (x+10, 210), (x-10, 210), (x+22, 215), (x-22, 215)]
+            return k
+        got = []
+        async def latest(_): return web.Response(body=cv2.imencode(".jpg", frame)[1].tobytes())
+        async def recognise(req):
+            f = (await req.post())["file"].file.read()
+            got.append(cv2.imdecode(np.frombuffer(f, np.uint8), 1).mean())
+            return web.json_response({"success": True, "face_name": "A", "score": .95})
+        app = web.Application(); app.add_routes([web.get("/api/c/latest.jpg", latest), web.post("/api/faces/recognize", recognise)])
+        async with TestServer(app) as srv, aiohttp.ClientSession() as s:
+            k = person(1400); k[:, :2] *= 720/1080
+            r = await identify(s, str(srv.make_url("")).rstrip("/"), "c", lambda _: [person(500), person(1400)], k, 720)
+        assert r[0] == "A" and len(got) == 1 and got[0] > 190, (r, got)
+    asyncio.run(go())

@@ -4,6 +4,7 @@ import threading
 import time
 from collections import deque
 
+import aiohttp
 import cv2
 import numpy as np
 
@@ -30,11 +31,20 @@ FAST_FLIPS = 5     # cambi di lato nella finestra
 FAST_CONFIDENCE = 0.8
 FAST_FOREARM = 50  # pixel: piu' lontano il tremolio e' grande quanto il gesto
 FAST_HOLD = 5      # immagini di fila in cui deve risultare vero
+# Saluto netto: se la mano si agita molto piu' del corpo bastano 1,6 secondi.
+QUICK_FRAMES = 7
+QUICK_SHAKE = 0.2
+QUICK_NOISE = 7
+QUICK_FLIPS = 3
+QUICK_HOLD = 2
 TRACE = 1500       # fotogrammi con persone tenuti in memoria (circa 5 minuti)
 COOLDOWN = 20.0
+FACE_SURE = 0.9    # sopra, basta un'immagine per dire chi e'
+FACE_LIKELY = 0.8  # sopra, servono due immagini d'accordo
+FACE_TIME = 1.5    # secondi al massimo, poi si saluta senza nome
 
 
-def fast_wave(rows):
+def fast_wave(rows, shake_min=FAST_SHAKE, noise_min=FAST_NOISE, flips_min=FAST_FLIPS):
     """rows: x polso-gomito, avambraccio, alzato, fiducia, x e y delle due spalle. Ritorna (e' un saluto, misure)."""
     dx, forearm, up, conf, *shoulders = np.array(rows, float).T
     f = np.median(forearm)
@@ -46,8 +56,8 @@ def fast_wave(rows):
     # Se i punti tremano trema anche la spalla; in un saluto si agita solo la mano.
     noise = float(np.abs(np.diff(shoulders, 2)).mean())
     ratio = float(np.abs(np.diff(dx, 2)).mean()) / max(noise, 1)
-    ok = (ratio >= FAST_NOISE and f >= FAST_FOREARM and np.median(conf) >= FAST_CONFIDENCE and up.mean() >= 0.8
-          and shake >= max(FAST_SHAKE, FAST_SHAKE_PX / f) and flips >= FAST_FLIPS)
+    ok = (ratio >= noise_min and f >= FAST_FOREARM and np.median(conf) >= FAST_CONFIDENCE and up.mean() >= 0.8
+          and shake >= max(shake_min, FAST_SHAKE_PX / f) and flips >= flips_min)
     return ok, {"scosse": flips, "agitazione": round(shake, 2), "su_spalla": round(ratio, 1), "avambraccio_px": round(float(f))}
 
 
@@ -72,12 +82,14 @@ class Person:
         self.raw = {a: deque() for a in ARMS}
         self.fast = {a: deque(maxlen=FAST_FRAMES) for a in ARMS}
         self.held = dict.fromkeys(ARMS, 0)
+        self.quick = dict.fromkeys(ARMS, 0)
 
 
 class WaveLogic:
     def __init__(self):
         self.people, self.last, self.raised, self.best = [], -1e9, False, None
         self.missed, self.noted = None, -1e9
+        self.waver = None  # punti di chi ha salutato
 
     def update(self, poses, now):
         """poses: array (17, 3) con x, y in pixel e fiducia. True se qualcuno saluta."""
@@ -104,13 +116,20 @@ class WaveLogic:
                 forearm = np.linalg.norm(k[w, :2] - k[e, :2])
                 lifted = k[e, 1] - k[w, 1] > 0.4 * forearm and k[w, 1] < k[s, 1] + HAND_LOW * size
                 p.fast[arm].append((k[w, 0] - k[e, 0], forearm, lifted, k[[s, e, w], 2].min(), *k[5:7, :2].flat))
+                if len(p.fast[arm]) >= QUICK_FRAMES:
+                    ok, m = fast_wave(list(p.fast[arm])[-QUICK_FRAMES:], QUICK_SHAKE, QUICK_NOISE, QUICK_FLIPS)
+                    p.quick[arm] = p.quick[arm] + 1 if ok else 0
+                    if ok:
+                        self.best = {"netto": True, **m}
+                    if p.quick[arm] >= QUICK_HOLD:
+                        waved, self.waver = True, k
                 if len(p.fast[arm]) == FAST_FRAMES:
                     ok, m = fast_wave(p.fast[arm])
                     p.held[arm] = p.held[arm] + 1 if ok else 0
                     if ok:
                         self.best = m
-                    if p.held[arm] >= FAST_HOLD:
-                        waved = True
+                    if p.held[arm] >= FAST_HOLD and not waved:
+                        waved, self.waver = True, k
                 self.explain(p.raw[arm], k, s, e, w, size, now)
                 if size < MIN_SIZE or k[[s, e, w], 2].min() < CONFIDENCE:
                     continue
@@ -137,13 +156,14 @@ class WaveLogic:
                         and elbow.std() < STEADY * np.ptp(hand) \
                         and np.ptp(hand) > SIDEWAYS * np.ptp(height):
                     self.best = m
-                    waved = True
+                    if not waved:
+                        waved, self.waver = True, k
         if waved and now - self.last >= COOLDOWN:
             self.last = now
             for p in self.people:
                 for h in (*p.arms.values(), *p.fast.values()):
                     h.clear()
-                p.held = dict.fromkeys(ARMS, 0)
+                p.held, p.quick = dict.fromkeys(ARMS, 0), dict.fromkeys(ARMS, 0)
             return True
         return False
 
@@ -193,6 +213,61 @@ class PoseModel:
         return list(k)
 
 
+def head_box(k, width, height):
+    """Riquadro attorno alla testa, stretto per non prendere anche chi sta accanto."""
+    left, right = k[5, :2], k[6, :2]
+    shoulders = np.linalg.norm(left - right)
+    seen = k[:5][k[:5, 2] > 0.5]
+    if len(seen) >= 2:
+        x, y = seen[:, :2].mean(0)
+        half = max(0.6 * shoulders, 1.6 * np.ptp(seen[:, 0]))
+    else:
+        x, y = (left + right) / 2 - (0, 0.6 * shoulders)
+        half = 0.8 * shoulders
+    half = max(half, 30)
+    x0, y0 = max(0, int(x - half)), max(0, int(y - half))
+    x1, y1 = min(width, int(x + half)), min(height, int(y + half))
+    return (x0, y0, x1, y1) if x1 - x0 > 20 and y1 - y0 > 20 else None
+
+
+def decide(votes):
+    """votes: (nome, punteggio). Il nome solo se e' sicuro, altrimenti stringa vuota."""
+    names = {n for n, s in votes if s >= FACE_LIKELY}
+    if len(names) != 1:
+        return ""
+    good = [s for _, s in votes if s >= FACE_LIKELY]
+    return names.pop() if max(good) >= FACE_SURE or len(good) >= 2 else ""
+
+
+async def identify(session, url, cam, model, waver, height):
+    """Chiede a Frigate di chi e' il viso di chi ha appena salutato. waver: punti in un'immagine alta height."""
+    start, votes = time.monotonic(), []
+    pos = (waver[5, :2] + waver[6, :2]) / 2 / height
+    reach = max(np.linalg.norm(waver[5, :2] - waver[6, :2]), 40) / height * 1.5
+    while not decide(votes) and time.monotonic() - start < FACE_TIME:
+        async with session.get(f"{url}/api/{cam}/latest.jpg", params={"h": "1080", "quality": "95"}) as r:
+            r.raise_for_status()
+            jpg = await r.read()
+        img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            break
+        h, w = img.shape[:2]
+        near = [(np.linalg.norm((k[5, :2] + k[6, :2]) / 2 / h - pos), k) for k in await asyncio.to_thread(model, img)]
+        dist, k = min(near, key=lambda n: n[0], default=(9, None))
+        box = head_box(k, w, h) if dist < reach else None
+        if box:
+            pos = (k[5, :2] + k[6, :2]) / 2 / h
+            face = cv2.imencode(".jpg", img[box[1]:box[3], box[0]:box[2]], [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
+            form = aiohttp.FormData()
+            form.add_field("file", face.tobytes(), filename="volto.jpg", content_type="image/jpeg")
+            async with session.post(f"{url}/api/faces/recognize", data=form) as r:
+                d = await r.json()
+            if d.get("success") and d.get("face_name") not in (None, "", "unknown"):
+                votes.append((d["face_name"], float(d["score"])))
+        await asyncio.sleep(0.1)
+    return decide(votes), votes
+
+
 status_trace = {}  # telecamera -> ultimi movimenti delle braccia
 
 
@@ -227,7 +302,17 @@ async def watch(session, url, cam, model, on_wave, status):
                                        + status.get("movimenti", []))[:40]
             if waved:
                 status["ultimo_saluto"] = time.strftime("%H:%M:%S")
-                on_wave(cam)
+                name = ""
+                try:
+                    name, votes = await asyncio.wait_for(
+                        identify(session, url, cam, model, logic.waver, img.shape[0]), FACE_TIME + 1)
+                    status["volti"] = ([{"ora": status["ultimo_saluto"], "nome": name,
+                                         "secondi": round(time.monotonic() - start, 1),
+                                         "tentativi": votes}] + status.get("volti", []))[:20]
+                except Exception as err:
+                    status["volti"] = ([{"ora": status["ultimo_saluto"], "errore": repr(err)}]
+                                       + status.get("volti", []))[:20]
+                on_wave(cam, name, len(poses))
             status.update(ok=True, persone=len(poses), braccio_alzato=logic.raised,
                           ms=round((time.monotonic() - start) * 1000))
             period = 0.2 if start - someone < 10 else 1.0

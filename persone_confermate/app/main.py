@@ -167,10 +167,11 @@ class App:
                 "device": {"identifiers": [f"persone_confermate_saluti_{w}"],
                            "name": f"Saluti {w.replace('_', ' ')}"}}), retain=True)
 
-    def waved(self, cam):
+    def waved(self, cam, name, people):
         print("Saluto visto:", cam)
         if self.mqtt:
-            self.mqtt.publish(f"persone_confermate/saluti/{cam}", json.dumps({"event_type": "saluto"}))
+            self.mqtt.publish(f"persone_confermate/saluti/{cam}", json.dumps({
+                "event_type": "saluto", "volto": name, "persone": people}))
 
     def publish(self):
         if not self.mqtt:
