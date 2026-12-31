@@ -230,13 +230,16 @@ def head_box(k, width, height):
     return (x0, y0, x1, y1) if x1 - x0 > 20 and y1 - y0 > 20 else None
 
 
-def decide(votes):
-    """votes: (nome, punteggio). Il nome solo se e' sicuro, altrimenti stringa vuota."""
+def likely(votes):
+    """votes: (nome, punteggio). L'unico nome probabile, da confermare in altro modo."""
     names = {n for n, s in votes if s >= FACE_LIKELY}
-    if len(names) != 1:
-        return ""
+    return names.pop() if len(names) == 1 else ""
+
+
+def decide(votes):
+    """Il nome solo se e' sicuro, altrimenti stringa vuota."""
     good = [s for _, s in votes if s >= FACE_LIKELY]
-    return names.pop() if max(good) >= FACE_SURE or len(good) >= 2 else ""
+    return likely(votes) if good and (max(good) >= FACE_SURE or len(good) >= 2) else ""
 
 
 async def identify(session, url, cam, model, waver, height):
@@ -262,8 +265,7 @@ async def identify(session, url, cam, model, waver, height):
             form.add_field("file", face.tobytes(), filename="volto.jpg", content_type="image/jpeg")
             async with session.post(f"{url}/api/faces/recognize", data=form) as r:
                 d = await r.json()
-            if d.get("success") and d.get("face_name") not in (None, "", "unknown"):
-                votes.append((d["face_name"], float(d["score"])))
+            votes.append((d.get("face_name") or "", float(d.get("score") or 0)))  # "" se non trova un viso
         await asyncio.sleep(0.1)
     return decide(votes), votes
 
@@ -302,17 +304,18 @@ async def watch(session, url, cam, model, on_wave, status):
                                        + status.get("movimenti", []))[:40]
             if waved:
                 status["ultimo_saluto"] = time.strftime("%H:%M:%S")
-                name = ""
+                name = maybe = ""
                 try:
                     name, votes = await asyncio.wait_for(
                         identify(session, url, cam, model, logic.waver, img.shape[0]), FACE_TIME + 1)
+                    maybe = likely(votes)
                     status["volti"] = ([{"ora": status["ultimo_saluto"], "nome": name,
                                          "secondi": round(time.monotonic() - start, 1),
                                          "tentativi": votes}] + status.get("volti", []))[:20]
                 except Exception as err:
                     status["volti"] = ([{"ora": status["ultimo_saluto"], "errore": repr(err)}]
                                        + status.get("volti", []))[:20]
-                on_wave(cam, name, len(poses))
+                on_wave(cam, name, maybe, len(poses))
             status.update(ok=True, persone=len(poses), braccio_alzato=logic.raised,
                           ms=round((time.monotonic() - start) * 1000))
             period = 0.2 if start - someone < 10 else 1.0

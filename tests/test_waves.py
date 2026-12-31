@@ -4,7 +4,7 @@ import aiohttp, cv2
 import numpy as np
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from waves import WaveLogic, decide, identify
+from waves import WaveLogic, decide, identify, likely
 
 def pose(wx, wy, x=500):
     k = np.zeros((17, 3)); k[:, 2] = .9
@@ -110,6 +110,11 @@ def test_name_needs_certainty():
     assert decide([]) == "" and decide([("A", .7)]) == "" and decide([("A", .85)]) == ""
     assert decide([("A", .95)]) == "A" and decide([("A", .85), ("A", .82)]) == "A"
     assert decide([("A", .95), ("B", .9)]) == ""
+
+def test_likely_name_waits_for_confirmation():
+    votes = [("", 0), ("Lucia", .84), ("unknown", .6)]
+    assert decide(votes) == "" and likely(votes) == "Lucia"
+    assert likely([("A", .84), ("B", .85)]) == "" and likely([("unknown", .7), ("A", .79)]) == ""
 
 def test_identify_asks_only_about_the_waver():
     """Due persone: a Frigate arriva solo il viso di chi ha salutato."""
