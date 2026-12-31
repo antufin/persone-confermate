@@ -42,3 +42,29 @@ def test_eating_and_talking():
     for s in range(8):
         assert seated(3, .9, s, (0, 0), lambda t: (12*np.sin(3*t), -35-35*np.sin(3*t))) == 0
         assert seated(3, .9, s, (0, -40), lambda t: (18*np.sin(5*t), 8*np.sin(4*t))) == 0
+
+def far(size_noise, elbow, hz, seed, amp=45):
+    """Lontano dal bordo dell'immagine, con misura del braccio che oscilla."""
+    g, w, n = np.random.default_rng(seed), WaveLogic(), 0
+    for i in range(25):
+        t = i/5; s = np.sin(2*np.pi*hz*t+.4); k = pose(amp*s, -70, 1000)
+        k[8, 0] += elbow*s; k[10, 0] += elbow*s
+        k[[5, 6], 1] += g.normal(0, size_noise); k[:, :2] += g.normal(0, 1.5, (17, 2))
+        n += w.update([k], t)
+    return n
+def test_wave_with_whole_arm():
+    for seed in range(5):
+        for hz in (.8, 1.2, 1.8):
+            assert far(4, 25, hz, seed) == 1
+            assert far(4, 0, hz, seed) == 1
+def test_body_sway_with_raised_hand():
+    for seed in range(5):
+        assert far(4, 40, 1, seed, amp=0) == 0
+
+def test_low_wave_is_explained_but_not_accepted():
+    w, seen = WaveLogic(), []
+    for i in range(25):
+        w.missed = None
+        assert not w.update([pose(45*np.sin(6*i/5), -20)], i/5)
+        seen.append(w.missed)
+    assert any(seen)
