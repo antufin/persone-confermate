@@ -34,13 +34,9 @@ FAST_HOLD = 5      # immagini di fila in cui deve risultare vero
 # Saluto netto: se la mano si agita molto piu' del corpo bastano 1,6 secondi.
 QUICK_FRAMES = 7
 QUICK_SHAKE = 0.2
-QUICK_NOISE = 7
+QUICK_NOISE = 9    # gesticolando si arriva a 7
 QUICK_FLIPS = 3
-QUICK_HOLD = 2
-# Gesto meno netto: da solo non basta, vale solo se il viso e' riconosciuto con sicurezza.
-LOOSE_REVERSALS = 2
-LOOSE_FAST_HOLD = 2
-LOOSE_QUICK_NOISE = 4
+QUICK_HOLD = 3
 TURNED = 0.2       # spalle invertite di almeno tanto, in lunghezze di braccio: e' girato di schiena
 TURNED_FRAMES = 10 # circa 2 secondi: un fotogramma sbagliato non conta
 TRACE = 1500       # fotogrammi con persone tenuti in memoria (circa 5 minuti)
@@ -102,10 +98,7 @@ class Person:
 
 
 class WaveLogic:
-    def __init__(self, loose=False):
-        self.reversals = LOOSE_REVERSALS if loose else REVERSALS
-        self.fast_hold = LOOSE_FAST_HOLD if loose else FAST_HOLD
-        self.quick_noise = LOOSE_QUICK_NOISE if loose else QUICK_NOISE
+    def __init__(self):
         self.people, self.last, self.raised, self.best = [], -1e9, False, None
         self.missed, self.noted = None, -1e9
         self.waver = None  # punti di chi ha salutato
@@ -137,7 +130,7 @@ class WaveLogic:
                 lifted = k[e, 1] - k[w, 1] > 0.4 * forearm and k[w, 1] < k[s, 1] + HAND_LOW * size
                 p.fast[arm].append((k[w, 0] - k[e, 0], forearm, lifted, k[[s, e, w], 2].min(), *k[5:7, :2].flat))
                 if len(p.fast[arm]) >= QUICK_FRAMES:
-                    ok, m = fast_wave(list(p.fast[arm])[-QUICK_FRAMES:], QUICK_SHAKE, self.quick_noise, QUICK_FLIPS)
+                    ok, m = fast_wave(list(p.fast[arm])[-QUICK_FRAMES:], QUICK_SHAKE, QUICK_NOISE, QUICK_FLIPS)
                     p.quick[arm] = p.quick[arm] + 1 if ok else 0
                     if ok:
                         self.best = {"netto": True, **m}
@@ -148,7 +141,7 @@ class WaveLogic:
                     p.held[arm] = p.held[arm] + 1 if ok else 0
                     if ok:
                         self.best = m
-                    if p.held[arm] >= self.fast_hold and not waved and not turned:
+                    if p.held[arm] >= FAST_HOLD and not waved and not turned:
                         waved, self.waver = True, k
                 self.explain(p.raw[arm], k, s, e, w, size, now)
                 if size < MIN_SIZE or k[[s, e, w], 2].min() < CONFIDENCE:
@@ -172,7 +165,7 @@ class WaveLogic:
                      "gomito": round(float(elbow.std()), 2), "altezza": round(float(np.ptp(height)), 2)}
                 if n and n >= (self.best or {}).get("cambi", 0) and "scosse" not in (self.best or {}):
                     self.best = m
-                if n >= self.reversals and np.median(rows[:, 4]) > -HAND_MEDIAN \
+                if n >= REVERSALS and np.median(rows[:, 4]) > -HAND_MEDIAN \
                         and elbow.std() < STEADY * np.ptp(hand) \
                         and np.ptp(hand) > SIDEWAYS * np.ptp(height):
                     self.best = m
@@ -262,11 +255,11 @@ def decide(votes):
     return likely(votes) if good and (max(good) >= FACE_SURE or len(good) >= 2) else ""
 
 
-def facing(votes, clear):
+def facing(votes):
     """Chi gesticola a tavola muove la mano come chi saluta, ma non guarda la telecamera.
 
-    clear: il gesto e' netto. Se non lo e', il viso deve essere riconosciuto con sicurezza."""
-    return any(s >= (FACE_SEEN if clear else FACE_LIKELY) for _, s in votes)
+    Un solo viso incerto puo' essere un abbaglio: ne servono due, oppure uno riconosciuto."""
+    return any(s >= FACE_LIKELY for _, s in votes) or sum(s >= FACE_SEEN for _, s in votes) >= 2
 
 
 async def ask_face(session, url, face):
@@ -307,7 +300,7 @@ status_trace = {}  # telecamera -> ultimi movimenti delle braccia
 
 async def watch(session, url, cam, model, on_wave, status, on_poses=None):
     """Guarda piano quando non c'e' nessuno, 5 volte al secondo quando c'e' qualcuno."""
-    logic, loose, someone = WaveLogic(), WaveLogic(loose=True), -1e9
+    logic, someone = WaveLogic(), -1e9
     trace = status_trace.setdefault(cam, deque(maxlen=TRACE))
     while True:
         start = time.monotonic()
@@ -328,8 +321,7 @@ async def watch(session, url, cam, model, on_wave, status, on_poses=None):
             logic.best = logic.missed = None
             if on_poses:
                 on_poses(poses, img.shape[1], img.shape[0], start)
-            clear = logic.update(poses, start)
-            waved = loose.update(poses, start) or clear
+            waved = logic.update(poses, start)
             if logic.best:
                 # Solo numeri, per tarare il gesto: nessuna immagine viene salvata.
                 status["misure"] = ([{"ora": time.strftime("%H:%M:%S"), "saluto": waved, **logic.best}]
@@ -341,9 +333,9 @@ async def watch(session, url, cam, model, on_wave, status, on_poses=None):
                 hour, name, maybe, greets = time.strftime("%H:%M:%S"), "", "", False
                 try:
                     name, votes = await asyncio.wait_for(
-                        identify(session, url, cam, model, (logic if clear else loose).waver, img.shape[0]), FACE_TIME + 1)
-                    maybe, greets = likely(votes), facing(votes, clear)
-                    status["volti"] = ([{"ora": hour, "nome": name, "saluto": greets, "netto": clear,
+                        identify(session, url, cam, model, logic.waver, img.shape[0]), FACE_TIME + 1)
+                    maybe, greets = likely(votes), facing(votes)
+                    status["volti"] = ([{"ora": hour, "nome": name, "saluto": greets,
                                          "secondi": round(time.monotonic() - start, 1),
                                          "tentativi": votes}] + status.get("volti", []))[:20]
                 except Exception as err:
@@ -351,10 +343,10 @@ async def watch(session, url, cam, model, on_wave, status, on_poses=None):
                                        + status.get("volti", []))[:20]
                 if greets:
                     status["ultimo_saluto"] = hour
-                    logic.last = loose.last = time.monotonic()
+                    logic.last = time.monotonic()
                     on_wave(cam, name, maybe, len(poses))
                 else:
-                    logic.last = loose.last = -1e9  # se poi guarda la telecamera vale subito
+                    logic.last = -1e9  # se poi guarda la telecamera vale subito
                     print("Gesto scartato, nessun viso verso la telecamera:", cam)
             status.update(ok=True, persone=len(poses), braccio_alzato=logic.raised,
                           ms=round((time.monotonic() - start) * 1000))
