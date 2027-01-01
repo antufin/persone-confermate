@@ -180,3 +180,23 @@ def test_greets_only_who_looks_at_the_camera():
     assert len(seen) == 1 and seen[0][1] == "A" and "ultimo_saluto" in st
     seen, st = greetings(.12)
     assert not seen and "ultimo_saluto" not in st and st["volti"][0]["saluto"] is False
+
+def behind(k):
+    """La stessa persona vista di schiena: destra e sinistra si scambiano."""
+    k = k.copy(); k[[5, 6, 7, 8, 9, 10]] = k[[6, 5, 8, 7, 10, 9]]
+    return k
+def test_gestures_from_behind_are_not_waves():
+    for loose in (False, True):
+        for hz in (.7, 1, 1.5, 2, 2.3):
+            f = lambda t: pose(30*np.sin(2*np.pi*hz*t+.4), -70)
+            assert run(f, loose=loose) == 1, hz
+            assert run(lambda t: behind(f(t)), sec=20, loose=loose) == 0, hz
+def test_turning_round_to_wave_counts():
+    f = lambda t: pose(30*np.sin(2*np.pi*1.2*t), -70)
+    assert run(lambda t: behind(f(t)) if t < 5 else f(t), sec=9) == 1
+def test_swapped_shoulders_in_a_few_frames_do_not_hide_a_wave():
+    def f(t):
+        k = pose(30*np.sin(2*np.pi*1.2*t), -70)
+        if round(t*5) % 5 == 0: k[[5, 6]] = k[[6, 5]]
+        return k
+    assert run(f, sec=6) == 1

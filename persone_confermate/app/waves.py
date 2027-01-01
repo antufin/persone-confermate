@@ -41,6 +41,8 @@ QUICK_HOLD = 2
 LOOSE_REVERSALS = 2
 LOOSE_FAST_HOLD = 2
 LOOSE_QUICK_NOISE = 4
+TURNED = 0.2       # spalle invertite di almeno tanto, in lunghezze di braccio: e' girato di schiena
+TURNED_FRAMES = 10 # circa 2 secondi: un fotogramma sbagliato non conta
 TRACE = 1500       # fotogrammi con persone tenuti in memoria (circa 5 minuti)
 COOLDOWN = 20.0
 FACE_SURE = 0.9    # sopra, basta un'immagine per dire chi e'
@@ -88,6 +90,15 @@ class Person:
         self.fast = {a: deque(maxlen=FAST_FRAMES) for a in ARMS}
         self.held = dict.fromkeys(ARMS, 0)
         self.quick = dict.fromkeys(ARMS, 0)
+        self.shoulders = deque(maxlen=TURNED_FRAMES)
+
+    def turned(self, k, size):
+        """Di fronte la spalla sinistra appare a destra; se e' a sinistra la persona da' le spalle.
+
+        Chi mangia seduto di schiena muove le mani come chi saluta, e a volte Frigate
+        crede di vedergli il viso: le spalle invece non ingannano."""
+        self.shoulders.append((k[5, 0] - k[6, 0]) / size)
+        return np.median(self.shoulders) < -TURNED
 
 
 class WaveLogic:
@@ -117,6 +128,7 @@ class WaveLogic:
             else:
                 free.remove(p)
             p.pos, p.seen = pos, now
+            turned = p.turned(k, size)
             for arm, (s, e, w) in ARMS.items():
                 hist = p.arms[arm]
                 while hist and now - hist[0][0] > WINDOW:
@@ -129,14 +141,14 @@ class WaveLogic:
                     p.quick[arm] = p.quick[arm] + 1 if ok else 0
                     if ok:
                         self.best = {"netto": True, **m}
-                    if p.quick[arm] >= QUICK_HOLD:
+                    if p.quick[arm] >= QUICK_HOLD and not turned:
                         waved, self.waver = True, k
                 if len(p.fast[arm]) == FAST_FRAMES:
                     ok, m = fast_wave(p.fast[arm])
                     p.held[arm] = p.held[arm] + 1 if ok else 0
                     if ok:
                         self.best = m
-                    if p.held[arm] >= self.fast_hold and not waved:
+                    if p.held[arm] >= self.fast_hold and not waved and not turned:
                         waved, self.waver = True, k
                 self.explain(p.raw[arm], k, s, e, w, size, now)
                 if size < MIN_SIZE or k[[s, e, w], 2].min() < CONFIDENCE:
@@ -164,7 +176,7 @@ class WaveLogic:
                         and elbow.std() < STEADY * np.ptp(hand) \
                         and np.ptp(hand) > SIDEWAYS * np.ptp(height):
                     self.best = m
-                    if not waved:
+                    if not waved and not turned:
                         waved, self.waver = True, k
         if waved and now - self.last >= COOLDOWN:
             self.last = now
